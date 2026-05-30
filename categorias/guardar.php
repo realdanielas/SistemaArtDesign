@@ -1,0 +1,54 @@
+﻿<?php
+require_once __DIR__ . '/../config/db.php';
+
+header('Content-Type: application/json; charset=UTF-8');
+
+if (!isLoggedIn()) {
+    http_response_code(401);
+    echo json_encode(['success' => false, 'message' => 'Sesion no valida.']);
+    exit;
+}
+
+denyEmployeeMutation();
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    http_response_code(405);
+    echo json_encode(['success' => false, 'message' => 'Metodo no permitido.']);
+    exit;
+}
+
+requireAdminJson();
+
+$nombre = trim((string) ($_POST['nombre'] ?? ''));
+if ($nombre === '') {
+    http_response_code(422);
+    echo json_encode(['success' => false, 'message' => 'El nombre es obligatorio.']);
+    exit;
+}
+
+try {
+    $sqlExist = 'SELECT id FROM categorias WHERE nombre = ? LIMIT 1';
+    $stmtExist = $conn->prepare($sqlExist);
+    $stmtExist->bind_param('s', $nombre);
+    $stmtExist->execute();
+    $resultExist = $stmtExist->get_result();
+
+    if ($resultExist->fetch_assoc()) {
+        $stmtExist->close();
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'La categoria ya existe.']);
+        exit;
+    }
+    $stmtExist->close();
+
+    $sql = 'INSERT INTO categorias (nombre) VALUES (?)';
+    $stmt = $conn->prepare($sql);
+    $stmt->bind_param('s', $nombre);
+    $stmt->execute();
+    $stmt->close();
+
+    echo json_encode(['success' => true, 'message' => 'Categoria creada correctamente.']);
+} catch (Throwable $e) {
+    http_response_code(500);
+    echo json_encode(['success' => false, 'message' => 'No se pudo crear la categoria.']);
+}

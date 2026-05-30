@@ -1,0 +1,115 @@
+<?php
+require_once __DIR__ . '/../config/db.php';
+
+header('Content-Type: application/json; charset=UTF-8');
+
+if (!isLoggedIn()) {
+    http_response_code(401);
+    echo json_encode(['success' => false, 'message' => 'Sesion no valida.']);
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    http_response_code(405);
+    echo json_encode(['success' => false, 'message' => 'Metodo no permitido.']);
+    exit;
+}
+
+$idOrden = (int) ($_POST['id_orden'] ?? $_POST['id'] ?? 0);
+$segundosAcumulados = (int) ($_POST['segundos_acumulados'] ?? 0);
+$montoCobrado = (float) ($_POST['monto_cobrado'] ?? 0);
+$minutosExcedidos = (int) ($_POST['minutos_excedidos'] ?? 0);
+$idVendedor = getUserId();
+
+if ($idOrden <= 0 || $segundosAcumulados < 0 || $idVendedor <= 0) {
+    http_response_code(422);
+    echo json_encode(['success' => false, 'message' => 'Datos invalidos para finalizar orden.']);
+    exit;
+}
+
+try {
+    if (isEmployee()) {
+        $sqlValidar = 'SELECT id, estado, id_vendedor, cobrar_tiempo
+                       FROM ordenes_en_tiempo_real
+                       WHERE id = ? AND id_vendedor = ? AND estado IN ("activa", "pausada")
+                       LIMIT 1';
+        $stmtValidar = $conn->prepare($sqlValidar);
+        $stmtValidar->bind_param('ii', $idOrden, $idVendedor);
+    } else {
+        $sqlValidar = 'SELECT id, estado, id_vendedor, cobrar_tiempo
+                       FROM ordenes_en_tiempo_real
+                       WHERE id = ?
+                       LIMIT 1';
+        $stmtValidar = $conn->prepare($sqlValidar);
+        $stmtValidar->bind_param('i', $idOrden);
+    }
+
+    $stmtValidar->execute();
+    $orden = $stmtValidar->get_result()->fetch_assoc();
+    $stmtValidar->close();
+
+    if (!$orden) {
+        throw new RuntimeException('No se encontro la orden.');
+    }
+    if (isEmployee() && (int) $orden['id_vendedor'] !== $idVendedor) {
+        throw new RuntimeException('No autorizado para finalizar esta orden.');
+    }
+    if ((string) $orden['estado'] === 'finalizada') {
+        throw new RuntimeException('La orden ya esta finalizada.');
+    }
+
+    $cobrarTiempo = (int) ($orden['cobrar_tiempo'] ?? 1) === 1;
+
+    if (isAdmin()) {
+        if (!$cobrarTiempo) {
+            $montoCobrado = 0.0;
+        }
+        if ($montoCobrado < 0 || $minutosExcedidos < 0) {
+            http_response_code(422);
+            echo json_encode(['success' => false, 'message' => 'Montos invalidos para finalizar orden.']);
+            exit;
+        }
+    } else {
+        [$minutosExcedidos, $montoCobrado] = calcularMontosTiempo($segundosAcumulados, $cobrarTiempo);
+    }
+
+    if (isEmployee()) {
+        $sqlFinalizar = 'UPDATE ordenes_en_tiempo_real
+                         SET estado = "finalizada",
+                             fin = NOW(),
+                             segundos_acumulados = ?,
+                             minutos_excedidos = ?,
+                             monto_cobrado = ?
+                         WHERE id = ? AND id_vendedor = ?';
+        $stmtFinalizar = $conn->prepare($sqlFinalizar);
+        $stmtFinalizar->bind_param('iidii', $segundosAcumulados, $minutosExcedidos, $montoCobrado, $idOrden, $idVendedor);
+    } else {
+        $sqlFinalizar = 'UPDATE ordenes_en_tiempo_real
+                         SET estado = "finalizada",
+                             fin = NOW(),
+                             segundos_acumulados = ?,
+                             minutos_excedidos = ?,
+                             monto_cobrado = ?
+                         WHERE id = ?';
+        $stmtFinalizar = $conn->prepare($sqlFinalizar);
+        $stmtFinalizar->bind_param('iidi', $segundosAcumulados, $minutosExcedidos, $montoCobrado, $idOrden);
+    }
+
+    $stmtFinalizar->execute();
+    $stmtFinalizar->close();
+
+    $_SESSION['orden_pendiente_cobro'] = $idOrden;
+
+    echo json_encode([
+        'success' => true,
+        'message' => 'Orden finalizada correctamente.',
+        'data' => [
+            'id_orden' => $idOrden,
+            'minutos_excedidos' => $minutosExcedidos,
+            'monto_cobrado' => $montoCobrado,
+        ],
+    ]);
+} catch (Throwable $e) {
+    http_response_code(500);
+    echo json_encode(['success' => false, 'message' => 'No se pudo finalizar la orden.']);
+}
