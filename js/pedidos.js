@@ -15,7 +15,20 @@
     let itemsPedido = [];
     let catalogoProductos = [];
     let monitoreoOrdenesIntervalId = null;
+    let monitoreoOrdenesPollIntervalId = null;
     let monitoreoOrdenesData = [];
+    let ordenesListenersAbort = null;
+    let guardandoPedido = false;
+    /** Instancia TomSelect del buscador de productos (se destruye al recargar el modulo SPA). */
+    let tomSelectProducto = null;
+    /** Instancia TomSelect del buscador de clientes para facturacion. */
+    let tomSelectCliente = null;
+    /** Catalogo de clientes cargado desde clientes/get_clientes.php. */
+    let catalogoClientes = [];
+    /** Nombre exacto del producto de sistema usado al cobrar minutos de diseno manualmente. */
+    const NOMBRE_PRODUCTO_TIEMPO_DISENO = 'Tiempo de diseño';
+    /** Tarifa por minuto exigida por el negocio para el item de tiempo de diseno. */
+    const PRECIO_UNITARIO_TIEMPO_DISENO = 0.15;
     const dashboardTitle = document.title;
     const CARRITO_STORAGE_KEY = 'sad_pedidos_carrito';
 
@@ -55,7 +68,7 @@
         }
         if (badgeModo) {
             badgeModo.className = cobrarTiempoDiseno ? 'badge text-bg-primary' : 'badge text-bg-secondary';
-            badgeModo.textContent = cobrarTiempoDiseno ? 'MODO: DISENO' : 'MODO: VENTA DIRECTA';
+            badgeModo.textContent = cobrarTiempoDiseno ? 'MODO: DISEÑO' : 'MODO: VENTA DIRECTA';
         }
 
         if (ordenTiempoActivaId > 0 && ordenEstado !== 'finalizada') {
@@ -81,7 +94,7 @@
                 floating.style.boxShadow = '0 2px 8px rgba(0,0,0,0.2)';
                 document.body.appendChild(floating);
             }
-            floating.textContent = `${cobrarTiempoDiseno ? 'DISENO' : 'VENTA'} ${horas}:${minutos}:${segundos}`;
+            floating.textContent = `${cobrarTiempoDiseno ? 'DISEÑO' : 'VENTA'} ${horas}:${minutos}:${segundos}`;
         } else if (floating) {
             floating.remove();
         }
@@ -158,6 +171,7 @@
         if (!response.ok || !result.success) {
             throw new Error(result.message || 'No se pudo sincronizar cronometro.');
         }
+        return result;
     }
 
     async function cargarCatalogoProductos() {
@@ -173,16 +187,347 @@
         catalogoProductos = result.data;
     }
 
+    /**
+     * Inicializa o actualiza TomSelect sobre #producto-selector.
+     * TomSelect permite escribir una palabra clave y filtrar opciones sin recargar la pagina.
+     */
     function renderCatalogoSelect() {
         const select = document.getElementById('producto-selector');
         if (!select) {
             return;
         }
-        const options = ['<option value="">Seleccione producto</option>'];
-        catalogoProductos.forEach((p) => {
-            options.push(`<option value="${escapeHtml(p.id)}">${escapeHtml(p.nombre)} (${formatCurrency(p.precio)})</option>`);
+
+        if (tomSelectProducto) {
+            tomSelectProducto.destroy();
+            tomSelectProducto = null;
+        }
+
+        select.innerHTML = '';
+
+        catalogoProductos.forEach((producto) => {
+            const opcion = document.createElement('option');
+            opcion.value = String(producto.id);
+            opcion.textContent = `${producto.nombre} (${formatCurrency(producto.precio)})`;
+            select.appendChild(opcion);
         });
-        select.innerHTML = options.join('');
+
+        if (typeof TomSelect !== 'undefined') {
+            tomSelectProducto = new TomSelect(select, {
+                create: false,
+                maxOptions: 500,
+                placeholder: 'Buscar producto por nombre...',
+                sortField: { field: 'text', direction: 'asc' },
+                allowEmptyOption: true,
+                items: []
+            });
+        }
+    }
+
+    /**
+     * Obtiene el id del producto seleccionado en TomSelect o en el select nativo de respaldo.
+     * @returns {number}
+     */
+    function obtenerIdProductoSeleccionado() {
+        if (tomSelectProducto) {
+            return Number.parseInt(String(tomSelectProducto.getValue() || ''), 10);
+        }
+        const select = document.getElementById('producto-selector');
+        return Number.parseInt(String(select?.value || ''), 10);
+    }
+
+    /**
+     * Carga clientes para el selector de Nueva Orden.
+     * Array vacio es valido (sin clientes registrados). Solo lanza error con HTTP 500.
+     */
+    async function cargarCatalogoClientes() {
+        catalogoClientes = [];
+
+        const response = await fetch('clientes/get_clientes.php', {
+            method: 'GET',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            credentials: 'same-origin'
+        });
+
+        if (response.status === 500) {
+            let mensaje = 'No se pudieron obtener los clientes.';
+            try {
+                const result = await response.json();
+                if (result?.message) {
+                    mensaje = result.message;
+                }
+            } catch (parseError) {
+                // Mantener mensaje generico si la respuesta no es JSON.
+            }
+            throw new Error(mensaje);
+        }
+
+        if (!response.ok) {
+            return;
+        }
+
+        try {
+            const result = await response.json();
+            if (result?.success && Array.isArray(result.data)) {
+                catalogoClientes = result.data;
+            }
+        } catch (parseError) {
+            catalogoClientes = [];
+        }
+    }
+
+    /**
+     * TomSelect sobre #cliente-selector: autocompletado con datos tributarios del directorio.
+     */
+    function renderClienteSelect() {
+        const select = document.getElementById('cliente-selector');
+        const resumenEl = document.getElementById('cliente-datos-resumen');
+        if (!select) {
+            return;
+        }
+
+        if (tomSelectCliente) {
+            tomSelectCliente.destroy();
+            tomSelectCliente = null;
+        }
+
+        select.innerHTML = '';
+
+        catalogoClientes.forEach((cliente) => {
+            const opcion = document.createElement('option');
+            opcion.value = String(cliente.id);
+            const nit = cliente.nit ? ` — NIT ${cliente.nit}` : '';
+            opcion.textContent = `${cliente.nombre}${nit}`;
+            select.appendChild(opcion);
+        });
+
+        function actualizarResumenCliente() {
+            if (!resumenEl) {
+                return;
+            }
+            const idCliente = obtenerIdClienteSeleccionado();
+            if (!Number.isInteger(idCliente) || idCliente <= 0) {
+                resumenEl.textContent = 'Opcional para ticket; obligatorio para FCF/CCF.';
+                return;
+            }
+            const cliente = catalogoClientes.find((c) => Number(c.id) === idCliente);
+            if (!cliente) {
+                resumenEl.textContent = 'Cliente seleccionado.';
+                return;
+            }
+            const partes = [
+                cliente.nit ? `NIT: ${cliente.nit}` : '',
+                cliente.nrc ? `NRC: ${cliente.nrc}` : '',
+                cliente.dui ? `DUI: ${cliente.dui}` : '',
+                cliente.giro ? `Giro: ${cliente.giro}` : '',
+                cliente.correo ? `Correo: ${cliente.correo}` : ''
+            ].filter(Boolean);
+            const etiqueta = cliente.nombre || cliente.nombre_comercial || cliente.razon_social || 'Cliente';
+            resumenEl.textContent = partes.length > 0 ? partes.join(' | ') : etiqueta;
+        }
+
+        if (typeof TomSelect !== 'undefined') {
+            tomSelectCliente = new TomSelect(select, {
+                create: false,
+                maxOptions: 500,
+                placeholder: 'Buscar cliente por nombre o NIT...',
+                sortField: { field: 'text', direction: 'asc' },
+                allowEmptyOption: true,
+                items: [],
+                onChange: actualizarResumenCliente
+            });
+        } else {
+            select.addEventListener('change', actualizarResumenCliente);
+        }
+        actualizarResumenCliente();
+    }
+
+    function obtenerIdClienteSeleccionado() {
+        if (tomSelectCliente) {
+            return Number.parseInt(String(tomSelectCliente.getValue() || ''), 10);
+        }
+        const select = document.getElementById('cliente-selector');
+        return Number.parseInt(String(select?.value || ''), 10);
+    }
+
+    function obtenerTipoComprobanteSeleccionado() {
+        const radio = document.querySelector('input[name="tipo_comprobante"]:checked');
+        return String(radio?.value || 'ticket');
+    }
+
+    /** Etiqueta legible para la columna Monitoreo. */
+    function etiquetaTipoComprobante(tipo) {
+        const mapa = {
+            ticket: 'Ticket',
+            fcf: 'FCF',
+            ccf: 'CCF'
+        };
+        return mapa[String(tipo)] || 'Ticket';
+    }
+
+    /** URL de impresion segun tipo de comprobante del pedido. */
+    function urlComprobantePedido(idPedido, tipo) {
+        const id = encodeURIComponent(String(idPedido));
+        if (tipo === 'fcf' || tipo === 'ccf') {
+            return `pedidos/comprobante_pdf.php?id=${id}&tipo=${encodeURIComponent(tipo)}`;
+        }
+        return `pedidos/ticket_pdf.php?id=${id}`;
+    }
+
+    /**
+     * Busca en el catalogo cargado el producto "Tiempo de diseño" requerido para persistir en BD.
+     * @returns {number} id_producto o 0 si aun no existe en catalogo.
+     */
+    function resolverIdProductoTiempoDiseno() {
+        const producto = catalogoProductos.find(
+            (item) => String(item.nombre).trim() === NOMBRE_PRODUCTO_TIEMPO_DISENO
+        );
+        return producto ? Number(producto.id) : 0;
+    }
+
+    /**
+     * Convierte segundos acumulados del cronometro a minutos enteros (parte entera de division / 60).
+     * @param {number} segundos
+     * @returns {number}
+     */
+    function calcularMinutosCronometro(segundos) {
+        return Math.floor(Number(segundos) / 60);
+    }
+
+    /**
+     * Inserta o actualiza en itemsPedido una linea de tiempo de diseno:
+     * cantidad = minutos enteros, precio unitario = $0.15, subtotal = minutos * 0.15.
+     */
+    async function agregarTiempoDisenoAlPedido() {
+        const minutos = calcularMinutosCronometro(segundosAcumulados);
+        if (minutos <= 0) {
+            await mostrarMensajeUsuario({
+                icon: 'warning',
+                title: 'Sin tiempo registrado',
+                text: 'El cronómetro debe marcar al menos 1 minuto para agregar tiempo de diseño.'
+            });
+            return;
+        }
+
+        const idProducto = resolverIdProductoTiempoDiseno();
+        if (idProducto <= 0) {
+            await mostrarMensajeUsuario({
+                icon: 'error',
+                title: 'Producto no disponible',
+                text: 'No se encontro "Tiempo de diseño" en el catalogo. Ejecute actualizacion.sql o guarde un pedido para crearlo.'
+            });
+            return;
+        }
+
+        const lineaExistente = itemsPedido.find(
+            (item) => item.id_producto === idProducto && !item.bloqueado
+        );
+
+        if (lineaExistente) {
+            lineaExistente.cantidad = minutos;
+            lineaExistente.precio = PRECIO_UNITARIO_TIEMPO_DISENO;
+            lineaExistente.nombre = NOMBRE_PRODUCTO_TIEMPO_DISENO;
+        } else {
+            itemsPedido.push({
+                id_producto: idProducto,
+                nombre: NOMBRE_PRODUCTO_TIEMPO_DISENO,
+                precio: PRECIO_UNITARIO_TIEMPO_DISENO,
+                cantidad: minutos,
+                bloqueado: false
+            });
+        }
+
+        renderItemsPedido();
+        await mostrarMensajeUsuario({
+            icon: 'success',
+            title: 'Tiempo agregado',
+            text: `${minutos} minuto(s) x ${formatCurrency(PRECIO_UNITARIO_TIEMPO_DISENO)} = ${formatCurrency(minutos * PRECIO_UNITARIO_TIEMPO_DISENO)}`,
+            toast: true,
+            timer: 2500
+        });
+    }
+
+    async function parseJsonResponse(response) {
+        const raw = await response.text();
+        if (!raw.trim()) {
+            throw new Error('Respuesta vacia del servidor.');
+        }
+        try {
+            return JSON.parse(raw);
+        } catch (error) {
+            throw new Error('Respuesta invalida del servidor.');
+        }
+    }
+
+    async function mostrarMensajeUsuario(opciones) {
+        const titulo = opciones.title || '';
+        const texto = opciones.text || '';
+        const config = {
+            icon: opciones.icon || 'info',
+            title: titulo,
+            text: texto,
+            confirmButtonText: opciones.confirmButtonText || 'Aceptar',
+            allowOutsideClick: true,
+            heightAuto: false
+        };
+
+        if (opciones.toast) {
+            Object.assign(config, {
+                toast: true,
+                position: 'top-end',
+                showConfirmButton: false,
+                timer: opciones.timer ?? 3500,
+                timerProgressBar: true
+            });
+        }
+
+        if (typeof Swal !== 'undefined') {
+            try {
+                await Swal.fire(config);
+                return;
+            } catch (error) {
+                // SweetAlert puede fallar si hay otra alerta abierta; usar respaldo visual.
+            }
+        }
+
+        window.alert(`${titulo}${texto ? `\n${texto}` : ''}`);
+    }
+
+    function mostrarExitoPedidoEnPagina(mensaje, idPedido) {
+        const formPedido = document.getElementById('form-guardar-pedido');
+        if (!formPedido) {
+            return;
+        }
+
+        let alerta = document.getElementById('pedido-guardado-alerta');
+        if (!alerta) {
+            alerta = document.createElement('div');
+            alerta.id = 'pedido-guardado-alerta';
+            alerta.className = 'alert alert-success alert-dismissible fade show mb-3';
+            alerta.setAttribute('role', 'alert');
+            formPedido.prepend(alerta);
+        }
+
+        alerta.innerHTML = `
+            <strong>Pedido guardado.</strong> ${escapeHtml(mensaje)} Redirigiendo a Monitoreo...
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button>
+        `;
+    }
+
+    function aplicarCargoTiempoPendiente(monto) {
+        const montoValido = Number(monto) || 0;
+        if (montoValido <= 0) {
+            return;
+        }
+        cargoTiempoPendiente = montoValido;
+        itemsPedido = itemsPedido.filter((item) => !item.bloqueado);
+        itemsPedido.push({
+            id_producto: -1,
+            nombre: 'Cargo Extra por Tiempo',
+            precio: montoValido,
+            cantidad: 1,
+            bloqueado: true
+        });
+        renderItemsPedido();
     }
 
     function renderItemsPedido() {
@@ -244,11 +589,31 @@
     }
 
     async function initOrdenesModule() {
+        if (ordenesListenersAbort) {
+            ordenesListenersAbort.abort();
+        }
+        ordenesListenersAbort = new AbortController();
+        const { signal } = ordenesListenersAbort;
+
         detenerCronometroInterval();
         if (monitoreoOrdenesIntervalId !== null) {
             clearInterval(monitoreoOrdenesIntervalId);
             monitoreoOrdenesIntervalId = null;
         }
+        if (monitoreoOrdenesPollIntervalId !== null) {
+            clearInterval(monitoreoOrdenesPollIntervalId);
+            monitoreoOrdenesPollIntervalId = null;
+        }
+        guardandoPedido = false;
+        if (tomSelectProducto) {
+            tomSelectProducto.destroy();
+            tomSelectProducto = null;
+        }
+        if (tomSelectCliente) {
+            tomSelectCliente.destroy();
+            tomSelectCliente = null;
+        }
+        catalogoClientes = [];
         itemsPedido = [];
         ordenTiempoActivaId = 0;
         segundosAcumulados = 0;
@@ -261,6 +626,28 @@
         try {
             await cargarCatalogoProductos();
             renderCatalogoSelect();
+        } catch (error) {
+            await Swal.fire({
+                icon: 'error',
+                title: 'Catálogo no disponible',
+                text: error instanceof Error ? error.message : 'No se pudo cargar el catálogo de productos.',
+                confirmButtonText: 'Aceptar'
+            });
+        }
+
+        try {
+            await cargarCatalogoClientes();
+        } catch (error) {
+            await Swal.fire({
+                icon: 'error',
+                title: 'Error del servidor',
+                text: error instanceof Error ? error.message : 'No se pudieron obtener los clientes.',
+                confirmButtonText: 'Aceptar'
+            });
+        }
+        renderClienteSelect();
+
+        try {
             const estadoResponse = await fetch('pedidos/get_orden_tiempo_activa.php', {
                 method: 'GET',
                 headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -278,7 +665,7 @@
                 }
             }
         } catch (error) {
-            await Swal.fire({ icon: 'error', title: 'Catalogo no disponible', text: error.message, confirmButtonText: 'Aceptar' });
+            // El cronómetro puede fallar sin bloquear el resto de la vista.
         }
 
         const addBtn = document.getElementById('btn-agregar-item');
@@ -289,6 +676,7 @@
         const btnIniciar = document.getElementById('btn-iniciar-cronometro');
         const btnPausar = document.getElementById('btn-pausar-cronometro');
         const btnFinalizar = document.getElementById('btn-finalizar-cronometro');
+        const btnAgregarTiempo = document.getElementById('btn-agregar-tiempo');
         const cargoTiempoEl = document.getElementById('cargo-tiempo-pendiente');
         const switchCobrarTiempo = document.getElementById('switch-cobrar-tiempo');
         const notaVentaDirecta = document.getElementById('nota-venta-directa');
@@ -313,7 +701,7 @@
                     notaVentaDirecta.classList.toggle('d-none', cobrarTiempoDiseno);
                 }
                 actualizarDisplayCronometro();
-            });
+            }, { signal });
         }
         if (notaVentaDirecta) {
             notaVentaDirecta.classList.toggle('d-none', cobrarTiempoDiseno);
@@ -337,10 +725,10 @@
 
         if (addBtn && selector && cantidadInput) {
             addBtn.addEventListener('click', async () => {
-                const idProducto = Number.parseInt(selector.value, 10);
+                const idProducto = obtenerIdProductoSeleccionado();
                 const cantidad = Number.parseInt(cantidadInput.value, 10);
                 if (!Number.isInteger(idProducto) || idProducto <= 0 || !Number.isInteger(cantidad) || cantidad <= 0) {
-                    await Swal.fire({ icon: 'warning', title: 'Dato invalido', text: 'Selecciona producto y cantidad valida.', confirmButtonText: 'Aceptar' });
+                    await Swal.fire({ icon: 'warning', title: 'Dato inválido', text: 'Selecciona producto y cantidad válida.', confirmButtonText: 'Aceptar' });
                     return;
                 }
                 const producto = catalogoProductos.find((p) => Number(p.id) === idProducto);
@@ -358,7 +746,7 @@
                     cantidad
                 });
                 renderItemsPedido();
-            });
+            }, { signal });
         }
 
         if (btnVaciarFormulario) {
@@ -368,7 +756,7 @@
                     title: 'Vaciar formulario',
                     text: 'Se eliminaran todos los productos del pedido actual.',
                     showCancelButton: true,
-                    confirmButtonText: 'Si, vaciar',
+                    confirmButtonText: 'Sí, vaciar',
                     cancelButtonText: 'Cancelar'
                 });
                 if (!result.isConfirmed) {
@@ -376,21 +764,59 @@
                 }
                 itemsPedido = itemsPedido.filter((item) => item.bloqueado);
                 renderItemsPedido();
-            });
+            }, { signal });
+        }
+
+        if (btnAgregarTiempo) {
+            btnAgregarTiempo.addEventListener('click', () => {
+                agregarTiempoDisenoAlPedido();
+            }, { signal });
         }
 
         if (formPedido) {
             formPedido.addEventListener('submit', async (event) => {
                 event.preventDefault();
+                if (guardandoPedido) {
+                    return;
+                }
                 const itemsEnviables = itemsPedido.filter((item) => !item.bloqueado);
-                if (itemsEnviables.length === 0) {
-                    await Swal.fire({ icon: 'warning', title: 'Pedido vacio', text: 'Agrega al menos un producto.', confirmButtonText: 'Aceptar' });
+                const tieneCargoTiempo = cargoTiempoPendiente > 0 || itemsPedido.some((item) => item.bloqueado);
+                if (itemsEnviables.length === 0 && !tieneCargoTiempo) {
+                    await Swal.fire({ icon: 'warning', title: 'Pedido vacío', text: 'Agrega al menos un producto o finaliza una orden con cargo de tiempo.', confirmButtonText: 'Aceptar' });
                     return;
                 }
                 const canal = (document.getElementById('canal-orden-tiempo')?.value || 'presencial');
+                const tipoComprobante = obtenerTipoComprobanteSeleccionado();
+                const idCliente = obtenerIdClienteSeleccionado();
+
+                if ((tipoComprobante === 'fcf' || tipoComprobante === 'ccf')
+                    && (!Number.isInteger(idCliente) || idCliente <= 0)) {
+                    await Swal.fire({
+                        icon: 'warning',
+                        title: 'Cliente requerido',
+                        text: 'Para FCF o CCF debe seleccionar un cliente del directorio.',
+                        confirmButtonText: 'Aceptar'
+                    });
+                    return;
+                }
+
                 const formData = new FormData();
                 formData.append('canal', canal);
+                formData.append('tipo_comprobante', tipoComprobante);
+                if (Number.isInteger(idCliente) && idCliente > 0) {
+                    formData.append('id_cliente', String(idCliente));
+                }
                 formData.append('items', JSON.stringify(itemsEnviables.map((item) => ({ id_producto: item.id_producto, cantidad: item.cantidad }))));
+
+                const submitBtn = formPedido.querySelector('button[type="submit"]');
+                guardandoPedido = true;
+                if (submitBtn) {
+                    submitBtn.disabled = true;
+                }
+
+                let guardadoOk = false;
+                let idPedidoGuardado = 0;
+                let mensajeExito = 'Pedido guardado correctamente.';
 
                 try {
                     const response = await fetch('pedidos/agregar.php', {
@@ -399,26 +825,58 @@
                         body: formData,
                         credentials: 'same-origin'
                     });
-                    const result = await response.json();
-                    if (!response.ok || !result.success) {
-                        throw new Error(result.message || 'No se pudo guardar el pedido.');
+                    const result = await parseJsonResponse(response);
+                    if (!response.ok || !result?.success) {
+                        throw new Error(result?.message || 'No se pudo guardar el pedido.');
                     }
-                    itemsPedido = [];
-                    cargoTiempoPendiente = 0;
-                    ultimoPedidoId = Number(result.id_pedido) || 0;
-                    limpiarCarritoStorage();
-                    renderItemsPedido();
-                    await Swal.fire({
-                        icon: 'success',
-                        title: 'Pedido guardado',
-                        text: result.message,
-                        confirmButtonText: 'Ver ticket'
-                    });
-                    window.open(`pedidos/detalle.php?id=${encodeURIComponent(result.id_pedido)}`, '_blank');
+
+                    guardadoOk = true;
+                    idPedidoGuardado = Number(result.id_pedido) || 0;
+                    mensajeExito = result.message || mensajeExito;
                 } catch (error) {
-                    await Swal.fire({ icon: 'error', title: 'Error al guardar', text: error.message, confirmButtonText: 'Aceptar' });
+                    const mensaje = error instanceof Error ? error.message : 'No se pudo guardar el pedido.';
+                    await mostrarMensajeUsuario({
+                        icon: 'error',
+                        title: 'Error al guardar',
+                        text: mensaje
+                    });
+                } finally {
+                    guardandoPedido = false;
+                    if (submitBtn) {
+                        submitBtn.disabled = false;
+                    }
                 }
-            });
+
+                if (!guardadoOk) {
+                    return;
+                }
+
+                itemsPedido = [];
+                cargoTiempoPendiente = 0;
+                ultimoPedidoId = idPedidoGuardado;
+                limpiarCarritoStorage();
+                renderItemsPedido();
+                mostrarExitoPedidoEnPagina(mensajeExito, idPedidoGuardado);
+                void mostrarMensajeUsuario({
+                    icon: 'success',
+                    title: 'Pedido guardado',
+                    text: mensajeExito,
+                    toast: true
+                });
+
+                if (typeof window.cargarContenido === 'function') {
+                    setTimeout(() => {
+                        window.cargarContenido('pedidos/index.php');
+                        const linkMonitoreo = document.querySelector('.sidebar-link[data-url="pedidos/index.php"]');
+                        if (linkMonitoreo) {
+                            document.querySelectorAll('.sidebar-link[data-url]').forEach((link) => link.classList.remove('active'));
+                            linkMonitoreo.classList.add('active');
+                        }
+                    }, 900);
+                } else {
+                    window.location.href = 'pedidos/index.php';
+                }
+            }, { signal });
         }
 
         if (btnIniciar) {
@@ -455,7 +913,7 @@
                 } catch (error) {
                     await Swal.fire({ icon: 'error', title: 'Error', text: error.message, confirmButtonText: 'Aceptar' });
                 }
-            });
+            }, { signal });
         }
 
         if (btnPausar) {
@@ -473,7 +931,7 @@
                     actualizarEstadoBotonesCronometro();
                     await Swal.fire({ icon: 'error', title: 'Error', text: error.message, confirmButtonText: 'Aceptar' });
                 }
-            });
+            }, { signal });
         }
 
         if (btnFinalizar) {
@@ -483,16 +941,17 @@
                 }
                 detenerCronometroInterval();
                 try {
-                    await syncCronometro('ordenes/finalizar.php');
+                    const result = await syncCronometro('ordenes/finalizar.php');
                     ordenEstado = 'finalizada';
                     ordenTiempoActivaId = 0;
                     actualizarEstadoBotonesCronometro();
+                    aplicarCargoTiempoPendiente(result.data?.monto_cobrado ?? 0);
                     await Swal.fire({ icon: 'success', title: 'Cronometro finalizado', timer: 1200, showConfirmButton: false });
                 } catch (error) {
                     actualizarEstadoBotonesCronometro();
                     await Swal.fire({ icon: 'error', title: 'Error', text: error.message, confirmButtonText: 'Aceptar' });
                 }
-            });
+            }, { signal });
         }
 
         const carritoPersistido = cargarCarritoDesdeStorage();
@@ -503,7 +962,7 @@
     }
 
     function renderPedidosRows(pedidos) {
-        const colspan = esAdmin ? 8 : 7;
+        const colspan = esAdmin ? 9 : 7;
         if (!Array.isArray(pedidos) || pedidos.length === 0) {
             return `<tr><td colspan="${colspan}" class="text-center text-muted py-4">No se encontraron pedidos.</td></tr>`;
         }
@@ -519,6 +978,21 @@
             }
             return '<span class="badge text-bg-warning">no_entregado</span>';
         };
+        const badgeComprobante = (tipo) => {
+            const etiqueta = etiquetaTipoComprobante(tipo);
+            const clase = tipo === 'ccf' ? 'text-bg-dark' : (tipo === 'fcf' ? 'text-bg-info' : 'text-bg-secondary');
+            return `<span class="badge ${clase}">${escapeHtml(etiqueta)}</span>`;
+        };
+        const botonImpresionTributaria = (pedido) => {
+            const tipo = String(pedido.tipo_comprobante || 'ticket');
+            if (tipo === 'ccf') {
+                return `<button type="button" class="btn btn-sm btn-outline-dark" data-comprobante-id="${escapeHtml(pedido.id)}" data-comprobante-tipo="ccf">📄 Imprimir CCF</button>`;
+            }
+            if (tipo === 'fcf') {
+                return `<button type="button" class="btn btn-sm btn-outline-info" data-comprobante-id="${escapeHtml(pedido.id)}" data-comprobante-tipo="fcf">📄 Imprimir FCF</button>`;
+            }
+            return `<button type="button" class="btn btn-sm btn-outline-primary" data-comprobante-id="${escapeHtml(pedido.id)}" data-comprobante-tipo="ticket">Ticket</button>`;
+        };
         const accionesEstado = (pedido) => {
             const botones = [];
             if (pedido.estado_pago === 'pendiente') {
@@ -530,21 +1004,37 @@
             if (pedido.estado_entrega === 'entregado') {
                 botones.push('<span class="text-success fw-semibold">✅ Completado</span>');
             }
-            botones.push(`<button type="button" class="btn btn-sm btn-outline-primary" data-ticket-id="${escapeHtml(pedido.id)}">Ticket</button>`);
+            botones.push(botonImpresionTributaria(pedido));
             return botones.join(' ');
         };
         return pedidos.map((pedido) => `
             <tr>
-                <td>${escapeHtml(pedido.id)}</td>
+                <td class="d-none">${escapeHtml(pedido.id)}</td>
                 <td>${escapeHtml(pedido.fecha)}</td>
                 ${esAdmin ? `<td>${escapeHtml(pedido.vendedor)}</td>` : ''}
                 <td>${escapeHtml(pedido.canal)}</td>
+                <td>${badgeComprobante(pedido.tipo_comprobante)}</td>
                 <td>${badgePago(pedido.estado_pago)}</td>
                 <td>${badgeEntrega(pedido.estado_entrega)}</td>
                 <td>${formatCurrency(pedido.total)}</td>
-                <td class="d-flex flex-wrap gap-2">${accionesEstado(pedido)}</td>
+                ${esAdmin ? `<td class="d-flex flex-wrap gap-2">${accionesEstado(pedido)}</td>` : ''}
             </tr>
         `).join('');
+    }
+
+    function enlazarBotonesComprobante(tbody) {
+        if (!tbody) {
+            return;
+        }
+        tbody.querySelectorAll('[data-comprobante-id]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const id = btn.getAttribute('data-comprobante-id');
+                const tipo = btn.getAttribute('data-comprobante-tipo') || 'ticket';
+                if (id) {
+                    window.open(urlComprobantePedido(id, tipo), '_blank');
+                }
+            });
+        });
     }
 
     function renderPaginacionPedidos(pagination) {
@@ -560,7 +1050,7 @@
                     <li class="page-item ${has_prev ? '' : 'disabled'}">
                         <button type="button" class="page-link" data-page="${page - 1}" ${has_prev ? '' : 'disabled'}>Anterior</button>
                     </li>
-                    <li class="page-item disabled"><span class="page-link">Pagina ${page} de ${total_pages}</span></li>
+                    <li class="page-item disabled"><span class="page-link">Página ${page} de ${total_pages}</span></li>
                     <li class="page-item ${has_next ? '' : 'disabled'}">
                         <button type="button" class="page-link" data-page="${page + 1}" ${has_next ? '' : 'disabled'}>Siguiente</button>
                     </li>
@@ -584,7 +1074,7 @@
         if (!tbody || !filtrosForm) {
             return;
         }
-        const colspan = esAdmin ? 8 : 7;
+        const colspan = esAdmin ? 9 : 7;
         const params = new URLSearchParams(new FormData(filtrosForm));
         tbody.innerHTML = `<tr><td colspan="${colspan}" class="text-center text-muted py-4">Cargando pedidos...</td></tr>`;
         try {
@@ -599,14 +1089,7 @@
             }
             tbody.innerHTML = renderPedidosRows(result.data);
             renderPaginacionPedidos(result.pagination);
-            tbody.querySelectorAll('[data-ticket-id]').forEach((btn) => {
-                btn.addEventListener('click', () => {
-                    const id = btn.getAttribute('data-ticket-id');
-                    if (id) {
-                        window.open(`pedidos/detalle.php?id=${encodeURIComponent(id)}`, '_blank');
-                    }
-                });
-            });
+            enlazarBotonesComprobante(tbody);
         } catch (error) {
             tbody.innerHTML = `<tr><td colspan="${colspan}" class="text-center text-danger py-4">Error al cargar pedidos.</td></tr>`;
         }
@@ -635,7 +1118,7 @@
                 <tr>
                     <td>${escapeHtml(orden.vendedor)}</td>
                     <td>${escapeHtml(orden.estado)}</td>
-                    <td><span class="badge ${modoDiseno ? 'text-bg-primary' : 'text-bg-secondary'}">${modoDiseno ? 'DISENO' : 'VENTA DIRECTA'}</span></td>
+                    <td><span class="badge ${modoDiseno ? 'text-bg-primary' : 'text-bg-secondary'}">${modoDiseno ? 'DISEÑO' : 'VENTA DIRECTA'}</span></td>
                     <td><strong style="color:${colorTiempo};" data-monitoreo-segundos="${Number(orden.segundos_reales) || 0}">${formatClock(Number(orden.segundos_reales) || 0)}</strong></td>
                 </tr>
             `;
@@ -691,8 +1174,23 @@
         }, 1000);
     }
 
+    function detenerPollMonitoreoOrdenes() {
+        if (monitoreoOrdenesPollIntervalId !== null) {
+            clearInterval(monitoreoOrdenesPollIntervalId);
+            monitoreoOrdenesPollIntervalId = null;
+        }
+    }
+
+    function iniciarPollMonitoreoOrdenes() {
+        detenerPollMonitoreoOrdenes();
+        monitoreoOrdenesPollIntervalId = setInterval(() => {
+            cargarMonitoreoOrdenes();
+        }, 10000);
+    }
+
     function initPedidosModule() {
         detenerCronometroInterval();
+        detenerPollMonitoreoOrdenes();
         document.title = dashboardTitle;
         const floating = document.getElementById('floating-cronometro');
         if (floating) {
@@ -718,6 +1216,7 @@
         cargarPedidosConFiltros();
         if (document.getElementById('monitoreo-ordenes-tbody') && esAdmin) {
             cargarMonitoreoOrdenes();
+            iniciarPollMonitoreoOrdenes();
             iniciarTickMonitoreo();
         }
     }

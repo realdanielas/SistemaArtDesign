@@ -17,7 +17,21 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
 
 $esVendedor = isEmployee();
 $idVendedor = getUserId();
-$anioActual = (int) date('Y');
+
+$desde = trim((string) ($_GET['desde'] ?? date('Y-01-01')));
+$hasta = trim((string) ($_GET['hasta'] ?? date('Y-m-d')));
+
+if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $desde) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $hasta)) {
+    http_response_code(422);
+    echo json_encode(['success' => false, 'message' => 'Formato de fecha invalido.']);
+    exit;
+}
+
+if ($desde > $hasta) {
+    http_response_code(422);
+    echo json_encode(['success' => false, 'message' => 'La fecha desde no puede ser mayor que hasta.']);
+    exit;
+}
 
 $mesesEtiquetas = [
     1 => 'Ene', 2 => 'Feb', 3 => 'Mar', 4 => 'Abr',
@@ -29,15 +43,17 @@ try {
     if ($esVendedor) {
         $sqlCanal = 'SELECT canal, COUNT(*) AS total
                      FROM pedidos
-                     WHERE id_vendedor = ?
+                     WHERE id_vendedor = ? AND DATE(fecha) BETWEEN ? AND ?
                      GROUP BY canal';
         $stmtCanal = $conn->prepare($sqlCanal);
-        $stmtCanal->bind_param('i', $idVendedor);
+        $stmtCanal->bind_param('iss', $idVendedor, $desde, $hasta);
     } else {
         $sqlCanal = 'SELECT canal, COUNT(*) AS total
                      FROM pedidos
+                     WHERE DATE(fecha) BETWEEN ? AND ?
                      GROUP BY canal';
         $stmtCanal = $conn->prepare($sqlCanal);
+        $stmtCanal->bind_param('ss', $desde, $hasta);
     }
 
     $stmtCanal->execute();
@@ -52,113 +68,113 @@ try {
     $stmtCanal->close();
 
     if ($esVendedor) {
-        $sqlVentas = 'SELECT MONTH(fecha) AS mes, COALESCE(SUM(total), 0) AS ventas
+        $sqlVentas = 'SELECT YEAR(fecha) AS anio, MONTH(fecha) AS mes, COALESCE(SUM(total), 0) AS ventas
                       FROM pedidos
-                      WHERE YEAR(fecha) = ? AND id_vendedor = ?
-                      GROUP BY MONTH(fecha)
-                      ORDER BY mes ASC';
+                      WHERE id_vendedor = ? AND DATE(fecha) BETWEEN ? AND ?
+                      GROUP BY YEAR(fecha), MONTH(fecha)
+                      ORDER BY anio ASC, mes ASC';
         $stmtVentas = $conn->prepare($sqlVentas);
-        $stmtVentas->bind_param('ii', $anioActual, $idVendedor);
+        $stmtVentas->bind_param('iss', $idVendedor, $desde, $hasta);
     } else {
-        $sqlVentas = 'SELECT MONTH(fecha) AS mes, COALESCE(SUM(total), 0) AS ventas
+        $sqlVentas = 'SELECT YEAR(fecha) AS anio, MONTH(fecha) AS mes, COALESCE(SUM(total), 0) AS ventas
                       FROM pedidos
-                      WHERE YEAR(fecha) = ?
-                      GROUP BY MONTH(fecha)
-                      ORDER BY mes ASC';
+                      WHERE DATE(fecha) BETWEEN ? AND ?
+                      GROUP BY YEAR(fecha), MONTH(fecha)
+                      ORDER BY anio ASC, mes ASC';
         $stmtVentas = $conn->prepare($sqlVentas);
-        $stmtVentas->bind_param('i', $anioActual);
+        $stmtVentas->bind_param('ss', $desde, $hasta);
     }
 
     $stmtVentas->execute();
     $resultVentas = $stmtVentas->get_result();
-    $ventasPorMes = array_fill(1, 12, 0.0);
+    $ventasLabels = [];
+    $ventasData = [];
     while ($row = $resultVentas->fetch_assoc()) {
+        $anio = (int) $row['anio'];
         $mes = (int) $row['mes'];
-        if ($mes >= 1 && $mes <= 12) {
-            $ventasPorMes[$mes] = (float) $row['ventas'];
-        }
+        $ventasLabels[] = $mesesEtiquetas[$mes] . ' ' . $anio;
+        $ventasData[] = round((float) $row['ventas'], 2);
     }
     $stmtVentas->close();
 
-    $ventasLabels = [];
-    $ventasData = [];
-    for ($m = 1; $m <= 12; $m++) {
-        $ventasLabels[] = $mesesEtiquetas[$m];
-        $ventasData[] = round($ventasPorMes[$m], 2);
-    }
-
     if ($esVendedor) {
-        $sqlTiempo = 'SELECT MONTH(inicio) AS mes,
+        $sqlTiempo = 'SELECT YEAR(inicio) AS anio, MONTH(inicio) AS mes,
                              COALESCE(SUM(segundos_acumulados), 0) AS segundos_tiempo
                       FROM ordenes_en_tiempo_real
-                      WHERE YEAR(inicio) = ? AND id_vendedor = ? AND estado = "finalizada"
-                      GROUP BY MONTH(inicio)
-                      ORDER BY mes ASC';
+                      WHERE id_vendedor = ? AND estado = "finalizada"
+                        AND DATE(inicio) BETWEEN ? AND ?
+                      GROUP BY YEAR(inicio), MONTH(inicio)
+                      ORDER BY anio ASC, mes ASC';
         $stmtTiempo = $conn->prepare($sqlTiempo);
-        $stmtTiempo->bind_param('ii', $anioActual, $idVendedor);
+        $stmtTiempo->bind_param('iss', $idVendedor, $desde, $hasta);
 
-        $sqlGananciasMes = 'SELECT MONTH(fecha) AS mes,
+        $sqlGananciasMes = 'SELECT YEAR(fecha) AS anio, MONTH(fecha) AS mes,
                                    COALESCE(SUM(total), 0) AS ganancias
                             FROM pedidos
-                            WHERE YEAR(fecha) = ? AND id_vendedor = ?
-                            GROUP BY MONTH(fecha)
-                            ORDER BY mes ASC';
+                            WHERE id_vendedor = ? AND DATE(fecha) BETWEEN ? AND ?
+                            GROUP BY YEAR(fecha), MONTH(fecha)
+                            ORDER BY anio ASC, mes ASC';
         $stmtGananciasMes = $conn->prepare($sqlGananciasMes);
-        $stmtGananciasMes->bind_param('ii', $anioActual, $idVendedor);
+        $stmtGananciasMes->bind_param('iss', $idVendedor, $desde, $hasta);
     } else {
-        $sqlTiempo = 'SELECT MONTH(inicio) AS mes,
+        $sqlTiempo = 'SELECT YEAR(inicio) AS anio, MONTH(inicio) AS mes,
                              COALESCE(SUM(segundos_acumulados), 0) AS segundos_tiempo
                       FROM ordenes_en_tiempo_real
-                      WHERE YEAR(inicio) = ? AND estado = "finalizada"
-                      GROUP BY MONTH(inicio)
-                      ORDER BY mes ASC';
+                      WHERE estado = "finalizada" AND DATE(inicio) BETWEEN ? AND ?
+                      GROUP BY YEAR(inicio), MONTH(inicio)
+                      ORDER BY anio ASC, mes ASC';
         $stmtTiempo = $conn->prepare($sqlTiempo);
-        $stmtTiempo->bind_param('i', $anioActual);
+        $stmtTiempo->bind_param('ss', $desde, $hasta);
 
-        $sqlGananciasMes = 'SELECT MONTH(fecha) AS mes,
+        $sqlGananciasMes = 'SELECT YEAR(fecha) AS anio, MONTH(fecha) AS mes,
                                    COALESCE(SUM(total), 0) AS ganancias
                             FROM pedidos
-                            WHERE YEAR(fecha) = ?
-                            GROUP BY MONTH(fecha)
-                            ORDER BY mes ASC';
+                            WHERE DATE(fecha) BETWEEN ? AND ?
+                            GROUP BY YEAR(fecha), MONTH(fecha)
+                            ORDER BY anio ASC, mes ASC';
         $stmtGananciasMes = $conn->prepare($sqlGananciasMes);
-        $stmtGananciasMes->bind_param('i', $anioActual);
+        $stmtGananciasMes->bind_param('ss', $desde, $hasta);
     }
 
     $stmtTiempo->execute();
     $resultTiempo = $stmtTiempo->get_result();
-    $tiempoPorMes = array_fill(1, 12, 0);
+    $tiempoPorClave = [];
     while ($row = $resultTiempo->fetch_assoc()) {
-        $mes = (int) $row['mes'];
-        if ($mes >= 1 && $mes <= 12) {
-            $tiempoPorMes[$mes] = (int) $row['segundos_tiempo'];
-        }
+        $clave = (int) $row['anio'] . '-' . (int) $row['mes'];
+        $tiempoPorClave[$clave] = (int) $row['segundos_tiempo'];
     }
     $stmtTiempo->close();
 
     $stmtGananciasMes->execute();
     $resultGananciasMes = $stmtGananciasMes->get_result();
-    $gananciasPorMes = array_fill(1, 12, 0.0);
+    $gananciasPorClave = [];
     while ($row = $resultGananciasMes->fetch_assoc()) {
-        $mes = (int) $row['mes'];
-        if ($mes >= 1 && $mes <= 12) {
-            $gananciasPorMes[$mes] = (float) $row['ganancias'];
-        }
+        $clave = (int) $row['anio'] . '-' . (int) $row['mes'];
+        $gananciasPorClave[$clave] = (float) $row['ganancias'];
     }
     $stmtGananciasMes->close();
+
+    $clavesUnificadas = array_unique(array_merge(array_keys($tiempoPorClave), array_keys($gananciasPorClave)));
+    sort($clavesUnificadas, SORT_STRING);
 
     $rentabilidadLabels = [];
     $tiempoHoras = [];
     $gananciasLinea = [];
     $puntosDispersion = [];
 
-    for ($m = 1; $m <= 12; $m++) {
-        $rentabilidadLabels[] = $mesesEtiquetas[$m];
-        $horas = round($tiempoPorMes[$m] / 3600, 2);
-        $ganancia = round($gananciasPorMes[$m], 2);
+    foreach ($clavesUnificadas as $clave) {
+        [$anioStr, $mesStr] = explode('-', (string) $clave);
+        $mes = (int) $mesStr;
+        $anio = (int) $anioStr;
+        $segundos = $tiempoPorClave[$clave] ?? 0;
+        $ganancia = round($gananciasPorClave[$clave] ?? 0.0, 2);
+        $horas = round($segundos / 3600, 2);
+
+        $rentabilidadLabels[] = ($mesesEtiquetas[$mes] ?? (string) $mes) . ' ' . $anio;
         $tiempoHoras[] = $horas;
         $gananciasLinea[] = $ganancia;
-        if ($tiempoPorMes[$m] > 0 || $ganancia > 0) {
+
+        if ($segundos > 0 || $ganancia > 0) {
             $puntosDispersion[] = ['x' => $horas, 'y' => $ganancia];
         }
     }
@@ -166,7 +182,7 @@ try {
     echo json_encode([
         'success' => true,
         'scope' => $esVendedor ? 'personal' : 'global',
-        'anio' => $anioActual,
+        'periodo' => ['desde' => $desde, 'hasta' => $hasta],
         'charts' => [
             'canal' => [
                 'labels' => $canalLabels,

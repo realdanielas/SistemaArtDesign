@@ -21,7 +21,7 @@
 
         return usuarios.map((usuario) => `
             <tr>
-                <td>${escaparHtml(usuario.id)}</td>
+                <td class="d-none">${escaparHtml(usuario.id)}</td>
                 <td>${escaparHtml(usuario.nombre)}</td>
                 <td>${escaparHtml(usuario.correo)}</td>
                 <td>${escaparHtml(usuario.tipo_usuario_label || usuario.tipo_usuario)}</td>
@@ -102,6 +102,14 @@
 
             tbody.innerHTML = construirFilas(result.data);
             inicializarAccionesTabla();
+            if (typeof window.initListadoTabla === 'function') {
+                window.initListadoTabla({
+                    tbodyId: 'usuarios-tbody',
+                    buscarInputId: 'usuarios-buscar',
+                    ordenSelectId: 'usuarios-orden',
+                    columnaNombreIndice: 1
+                });
+            }
         } catch (error) {
             tbody.innerHTML = '<tr><td colspan="5" class="text-center text-danger py-4">Error al cargar usuarios.</td></tr>';
         }

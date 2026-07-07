@@ -3,12 +3,7 @@ require_once __DIR__ . '/../config/db.php';
 
 if (!isLoggedIn()) {
     http_response_code(401);
-    exit('Sesion no valida.');
-}
-
-if (!isEmployee()) {
-    http_response_code(403);
-    exit('Acceso denegado.');
+    exit('Sesión no válida.');
 }
 ?>
 <div class="card border-0 shadow-sm">
@@ -25,7 +20,7 @@ if (!isEmployee()) {
                 <input type="email" class="form-control" id="perfil-correo" name="correo" required maxlength="150">
             </div>
             <div class="mb-3">
-                <label for="perfil-password" class="form-label">Contrasena (opcional)</label>
+                <label for="perfil-password" class="form-label">Contraseña (opcional)</label>
                 <input type="password" class="form-control" id="perfil-password" name="password" minlength="8" maxlength="72">
             </div>
             <div class="mb-3">

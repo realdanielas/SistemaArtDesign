@@ -17,14 +17,41 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 
 $idOrden = (int) ($_POST['id_orden'] ?? $_POST['id'] ?? 0);
 $segundosAcumulados = (int) ($_POST['segundos_acumulados'] ?? 0);
-$montoCobrado = (float) ($_POST['monto_cobrado'] ?? 0);
-$minutosExcedidos = (int) ($_POST['minutos_excedidos'] ?? 0);
 $idVendedor = getUserId();
+$idOrdenPendienteSesion = (int) ($_SESSION['orden_pendiente_cobro'] ?? 0);
 
 if ($idOrden <= 0 || $segundosAcumulados < 0 || $idVendedor <= 0) {
     http_response_code(422);
     echo json_encode(['success' => false, 'message' => 'Datos invalidos para finalizar orden.']);
     exit;
+}
+
+if ($idOrdenPendienteSesion > 0 && $idOrdenPendienteSesion !== $idOrden) {
+    $sqlPendiente = 'SELECT monto_cobrado, estado
+                     FROM ordenes_en_tiempo_real
+                     WHERE id = ? AND id_vendedor = ?
+                     LIMIT 1';
+    $stmtPendiente = $conn->prepare($sqlPendiente);
+    $stmtPendiente->bind_param('ii', $idOrdenPendienteSesion, $idVendedor);
+    $stmtPendiente->execute();
+    $pendienteRow = $stmtPendiente->get_result()->fetch_assoc();
+    $stmtPendiente->close();
+
+    $montoPendiente = (float) ($pendienteRow['monto_cobrado'] ?? 0);
+    $pendienteFinalizada = $pendienteRow && (string) $pendienteRow['estado'] === 'finalizada';
+
+    if ($pendienteFinalizada && $montoPendiente <= 0) {
+        unset($_SESSION['orden_pendiente_cobro']);
+    } elseif ($pendienteFinalizada && $montoPendiente > 0) {
+        http_response_code(422);
+        echo json_encode([
+            'success' => false,
+            'message' => 'Debe guardar el pedido con el cargo pendiente antes de finalizar otra orden.',
+        ]);
+        exit;
+    } else {
+        unset($_SESSION['orden_pendiente_cobro']);
+    }
 }
 
 try {
@@ -59,19 +86,7 @@ try {
     }
 
     $cobrarTiempo = (int) ($orden['cobrar_tiempo'] ?? 1) === 1;
-
-    if (isAdmin()) {
-        if (!$cobrarTiempo) {
-            $montoCobrado = 0.0;
-        }
-        if ($montoCobrado < 0 || $minutosExcedidos < 0) {
-            http_response_code(422);
-            echo json_encode(['success' => false, 'message' => 'Montos invalidos para finalizar orden.']);
-            exit;
-        }
-    } else {
-        [$minutosExcedidos, $montoCobrado] = calcularMontosTiempo($segundosAcumulados, $cobrarTiempo);
-    }
+    [$minutosExcedidos, $montoCobrado] = calcularMontosTiempo($segundosAcumulados, $cobrarTiempo);
 
     if (isEmployee()) {
         $sqlFinalizar = 'UPDATE ordenes_en_tiempo_real

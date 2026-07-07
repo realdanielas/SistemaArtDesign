@@ -3,23 +3,33 @@ require_once __DIR__ . '/../config/db.php';
 
 if (!isLoggedIn()) {
     http_response_code(401);
-    exit('Sesion no valida.');
+    exit('Sesión no válida.');
 }
 
 $montoTiempoPendiente = 0.0;
 $idOrdenPendiente = (int) ($_SESSION['orden_pendiente_cobro'] ?? 0);
+$idVendedor = getUserId();
 
 if ($idOrdenPendiente > 0) {
     $sqlCargo = 'SELECT monto_cobrado
                  FROM ordenes_en_tiempo_real
-                 WHERE id = ?
+                 WHERE id = ? AND id_vendedor = ? AND estado = "finalizada"
                  LIMIT 1';
     $stmtCargo = $conn->prepare($sqlCargo);
-    $stmtCargo->bind_param('i', $idOrdenPendiente);
+    $stmtCargo->bind_param('ii', $idOrdenPendiente, $idVendedor);
     $stmtCargo->execute();
     $cargoRow = $stmtCargo->get_result()->fetch_assoc();
     $stmtCargo->close();
-    $montoTiempoPendiente = (float) ($cargoRow['monto_cobrado'] ?? 0);
+    if (!$cargoRow) {
+        unset($_SESSION['orden_pendiente_cobro']);
+        $idOrdenPendiente = 0;
+    } else {
+        $montoTiempoPendiente = (float) ($cargoRow['monto_cobrado'] ?? 0);
+        if ($montoTiempoPendiente <= 0) {
+            unset($_SESSION['orden_pendiente_cobro']);
+            $idOrdenPendiente = 0;
+        }
+    }
 }
 ?>
 <div class="card border-0 shadow-sm">
@@ -27,8 +37,8 @@ if ($idOrdenPendiente > 0) {
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
             <h2 class="h5 mb-0">Nueva Orden</h2>
             <div class="d-flex align-items-center gap-2">
-                <span class="badge text-bg-dark">Cronometro</span>
-                <span class="badge text-bg-primary" id="badge-modo-orden">MODO: DISENO</span>
+                <span class="badge text-bg-dark">Cronómetro</span>
+                <span class="badge text-bg-primary" id="badge-modo-orden">MODO: DISEÑO</span>
                 <strong id="cronometro-tiempo">00:00:00</strong>
                 <span class="text-muted small" id="cronometro-costo">$0.00</span>
             </div>
@@ -36,23 +46,24 @@ if ($idOrdenPendiente > 0) {
 
         <form id="form-orden-tiempo" class="row g-2 mb-3">
             <div class="col-md-4">
-                <label for="canal-orden-tiempo" class="form-label">Canal (Presencial / En linea)</label>
+                <label for="canal-orden-tiempo" class="form-label">Canal (Presencial / En línea)</label>
                 <select class="form-select" id="canal-orden-tiempo" name="canal" required>
                     <option value="presencial">Presencial</option>
-                    <option value="en_linea">En linea</option>
+                    <option value="en_linea">En línea</option>
                 </select>
             </div>
             <div class="col-md-4">
-                <label for="tipo-impresion-tiempo" class="form-label">Tipo de impresion</label>
+                <label for="tipo-impresion-tiempo" class="form-label">Tipo de impresión</label>
                 <select class="form-select" id="tipo-impresion-tiempo" name="tipo_impresion" required>
                     <option value="Digital">Digital</option>
                     <option value="Láser">Láser</option>
                 </select>
             </div>
-            <div class="col-md-4 d-flex align-items-end gap-2">
+            <div class="col-md-4 d-flex align-items-end flex-wrap gap-2">
                 <button type="button" class="btn btn-success btn-sm" id="btn-iniciar-cronometro">Iniciar</button>
-                <button type="button" class="btn btn-warning btn-sm" id="btn-pausar-cronometro">Pausar</button>
+                <button type="button" class="btn btn-sm btn-pausar-orden" id="btn-pausar-cronometro">Pausar</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="btn-finalizar-cronometro">Finalizar</button>
+                <button type="button" class="btn btn-info btn-sm" id="btn-agregar-tiempo" title="Agregar minutos del cronómetro al pedido">Agregar tiempo</button>
             </div>
             <div class="col-12">
                 <div class="form-check form-switch mt-1">
@@ -67,16 +78,44 @@ if ($idOrdenPendiente > 0) {
 
         <?php if ($montoTiempoPendiente > 0): ?>
         <div class="alert alert-warning py-2 d-flex justify-content-between align-items-center" id="cargo-tiempo-pendiente" data-monto="<?= e((string) $montoTiempoPendiente); ?>">
-            <span><strong>Cargo Extra por Tiempo:</strong> Este cargo se aplicara automaticamente al pedido actual.</span>
+            <span><strong>Cargo Extra por Tiempo:</strong> Este cargo se aplicará automáticamente al pedido actual.</span>
             <span class="fw-semibold">$ <?= number_format($montoTiempoPendiente, 2); ?></span>
         </div>
         <?php endif; ?>
 
         <form id="form-guardar-pedido">
+            <fieldset class="border rounded p-3 mb-3">
+                <legend class="float-none w-auto px-2 fs-6 mb-2">Datos de facturación</legend>
+                <div class="row g-3">
+                    <div class="col-md-7">
+                        <label for="cliente-selector" class="form-label">Cliente</label>
+                        <select class="form-select" id="cliente-selector" placeholder="Buscar cliente por nombre o NIT..."></select>
+                        <div class="form-text" id="cliente-datos-resumen">Opcional para ticket; obligatorio para FCF/CCF.</div>
+                    </div>
+                    <div class="col-md-5">
+                        <span class="form-label d-block">Tipo de comprobante <span class="text-danger">*</span></span>
+                        <div class="d-flex flex-wrap gap-3">
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="tipo_comprobante" id="tipo-comp-ticket" value="ticket" checked required>
+                                <label class="form-check-label" for="tipo-comp-ticket">Ticket</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="tipo_comprobante" id="tipo-comp-fcf" value="fcf" required>
+                                <label class="form-check-label" for="tipo-comp-fcf">Factura Consumidor Final</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="tipo_comprobante" id="tipo-comp-ccf" value="ccf" required>
+                                <label class="form-check-label" for="tipo-comp-ccf">Crédito Fiscal (CCF)</label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </fieldset>
+
             <div class="row g-3 align-items-end mb-3">
                 <div class="col-md-7">
                     <label for="producto-selector" class="form-label">Producto</label>
-                    <select class="form-select" id="producto-selector"></select>
+                    <select class="form-select" id="producto-selector" placeholder="Buscar producto por nombre..."></select>
                 </div>
                 <div class="col-md-3">
                     <label for="cantidad-selector" class="form-label">Cantidad</label>
@@ -111,7 +150,7 @@ if ($idOrdenPendiente > 0) {
 
             <div class="d-flex justify-content-between align-items-center">
                 <div class="text-muted">Total pedido: <strong id="total-pedido">$0.00</strong></div>
-                <button type="submit" class="btn btn-success btn-sm">Guardar pedido</button>
+                <button type="submit" class="btn btn-sm btn-guardar-pedido">Guardar pedido</button>
             </div>
         </form>
     </div>

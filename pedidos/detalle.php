@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/../config/db.php';
+require_once __DIR__ . '/../config/facturacion.php';
 
 if (!isLoggedIn()) {
     http_response_code(401);
@@ -12,21 +13,44 @@ if ($idPedido <= 0) {
     exit('Pedido invalido.');
 }
 
-$sqlPedido = 'SELECT p.id, p.fecha, p.total, p.canal, p.estado_pago, u.nombre AS vendedor
-              FROM pedidos p
-              INNER JOIN usuarios u ON u.id = p.id_vendedor
-              WHERE p.id = ?
-              LIMIT 1';
-$stmtPedido = $conn->prepare($sqlPedido);
-$stmtPedido->bind_param('i', $idPedido);
+$idUsuario = getUserId();
+
+if (isEmployee()) {
+    $sqlPedido = 'SELECT p.id, p.fecha, p.total, p.canal, p.estado_pago, p.tipo_comprobante, u.nombre AS vendedor
+                  FROM pedidos p
+                  INNER JOIN usuarios u ON u.id = p.id_vendedor
+                  WHERE p.id = ? AND p.id_vendedor = ?
+                  LIMIT 1';
+    $stmtPedido = $conn->prepare($sqlPedido);
+    $stmtPedido->bind_param('ii', $idPedido, $idUsuario);
+} else {
+    $sqlPedido = 'SELECT p.id, p.fecha, p.total, p.canal, p.estado_pago, p.tipo_comprobante, u.nombre AS vendedor
+                  FROM pedidos p
+                  INNER JOIN usuarios u ON u.id = p.id_vendedor
+                  WHERE p.id = ?
+                  LIMIT 1';
+    $stmtPedido = $conn->prepare($sqlPedido);
+    $stmtPedido->bind_param('i', $idPedido);
+}
+
 $stmtPedido->execute();
 $pedidoResult = $stmtPedido->get_result();
 $pedido = $pedidoResult->fetch_assoc();
 $stmtPedido->close();
 
 if (!$pedido) {
-    http_response_code(404);
-    exit('Pedido no encontrado.');
+    http_response_code(isEmployee() ? 403 : 404);
+    exit(isEmployee() ? 'Acceso denegado.' : 'Pedido no encontrado.');
+}
+
+$tipoComprobante = (string) ($pedido['tipo_comprobante'] ?? 'ticket');
+if ($tipoComprobante === 'ticket') {
+    header('Location: ticket_pdf.php?id=' . urlencode((string) $idPedido));
+    exit;
+}
+if (in_array($tipoComprobante, ['fcf', 'ccf'], true)) {
+    header('Location: comprobante_pdf.php?id=' . urlencode((string) $idPedido));
+    exit;
 }
 
 $sqlDetalle = 'SELECT d.cantidad, d.precio_unitario, p.nombre
@@ -44,25 +68,8 @@ while ($row = $detalleResult->fetch_assoc()) {
 }
 $stmtDetalle->close();
 
-$totalProductosFisicos = 0.0;
-$totalTiempo = 0.0;
-foreach ($items as $item) {
-    $nombreProducto = (string) ($item['nombre'] ?? '');
-    $subtotalItem = ((float) ($item['precio_unitario'] ?? 0)) * ((int) ($item['cantidad'] ?? 0));
-    if (stripos($nombreProducto, 'Servicio de Tiempo') === 0) {
-        $totalTiempo += $subtotalItem;
-    } else {
-        $totalProductosFisicos += $subtotalItem;
-    }
-}
-
-$totalFinal = $totalProductosFisicos + $totalTiempo;
-$iva = $totalFinal * 0.13;
-
-function formatCurrencySV(float $amount): string
-{
-    return '$ ' . number_format($amount, 2, '.', ',');
-}
+$totalFinal = (float) $pedido['total'];
+$desglose = desglosarIvaElSalvador($totalFinal);
 ?>
 <!doctype html>
 <html lang="es">
@@ -71,12 +78,22 @@ function formatCurrencySV(float $amount): string
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Ticket Pedido #<?= e((string) $pedido['id']); ?></title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        @media print {
+            @page { margin: 0; }
+            body { padding: 0 !important; margin: 0 !important; }
+            .container { max-width: 100% !important; width: 100% !important; padding: 0 !important; margin: 0 !important; }
+            .table { width: 100% !important; font-size: 12px; }
+            .table th, .table td { padding: 2px 4px !important; }
+            img { max-height: 50px !important; }
+        }
+    </style>
 </head>
 <body class="p-4">
     <div class="container" style="max-width: 760px;">
         <div class="text-center mb-3">
             <img src="../img/logo.png" alt="Logo" style="max-height:70px;" onerror="this.style.display='none';">
-            <h1 class="h4 mt-2 mb-1">SistemaArtDesign</h1>
+            <h1 class="h4 mt-2 mb-1"><?= e(EMISOR_RAZON_SOCIAL); ?></h1>
             <p class="text-muted mb-0">Ticket de Pedido #<?= e((string) $pedido['id']); ?></p>
         </div>
         <div class="mb-3">
@@ -106,24 +123,20 @@ function formatCurrencySV(float $amount): string
             </tbody>
             <tfoot>
                 <tr>
-                    <th colspan="3" class="text-end">Productos físicos</th>
-                    <th><?= e(formatCurrencySV($totalProductosFisicos)); ?></th>
-                </tr>
-                <tr>
-                    <th colspan="3" class="text-end">Cargo por tiempo</th>
-                    <th><?= e(formatCurrencySV($totalTiempo)); ?></th>
+                    <th colspan="3" class="text-end">Subtotal (sin IVA)</th>
+                    <th><?= e(formatCurrencySV($desglose['subtotal'])); ?></th>
                 </tr>
                 <tr>
                     <th colspan="3" class="text-end">IVA (13%)</th>
-                    <th><?= e(formatCurrencySV($iva)); ?></th>
+                    <th><?= e(formatCurrencySV($desglose['iva'])); ?></th>
                 </tr>
                 <tr>
                     <th colspan="3" class="text-end">Total</th>
-                    <th><?= e(formatCurrencySV($totalFinal)); ?></th>
+                    <th><?= e(formatCurrencySV($desglose['total'])); ?></th>
                 </tr>
             </tfoot>
         </table>
-        <p class="text-center text-muted small mt-4 mb-0">SistemaArtDesign - Santa Ana, ES</p>
+        <p class="text-center text-muted small mt-4 mb-0"><?= e(EMISOR_RAZON_SOCIAL); ?> — <?= e(EMISOR_DIRECCION); ?></p>
     </div>
     <script>window.print();</script>
 </body>

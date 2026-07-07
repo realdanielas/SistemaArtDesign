@@ -30,7 +30,7 @@
             const html = await response.text();
             contenidoDinamico.innerHTML = html;
 
-            if (typeof window.initUsuariosModule === 'function' && url.startsWith('usuarios/')) {
+            if (typeof window.initUsuariosModule === 'function' && url.startsWith('usuarios/') && url !== 'usuarios/perfil.php') {
                 window.initUsuariosModule();
             }
             if (typeof window.initPerfilModule === 'function' && url === 'usuarios/perfil.php') {
@@ -42,7 +42,10 @@
             if (typeof window.initProductosModule === 'function' && url.startsWith('productos/')) {
                 window.initProductosModule();
             }
-            if (typeof window.initPedidosModule === 'function' && url.startsWith('pedidos/')) {
+            if (typeof window.initClientesModule === 'function' && url.startsWith('clientes/')) {
+                window.initClientesModule();
+            }
+            if (typeof window.initPedidosModule === 'function' && url.startsWith('pedidos/') && url !== 'pedidos/nuevo.php') {
                 window.initPedidosModule();
             }
             if (typeof window.initOrdenesModule === 'function' && (url.startsWith('ordenes/') || url === 'pedidos/nuevo.php')) {
@@ -87,7 +90,7 @@
         if (!Number.isInteger(idPedido) || idPedido <= 0) {
             await Swal.fire({
                 icon: 'error',
-                title: 'Pedido invalido',
+                title: 'Pedido inválido',
                 text: 'No se pudo identificar el pedido.',
                 confirmButtonText: 'Aceptar'
             });
@@ -95,14 +98,14 @@
         }
 
         const confirmText = accion === 'cobrar'
-            ? 'Se marcara el pedido como cobrado.'
-            : 'Se marcara el pedido como entregado.';
+            ? 'Se marcará el pedido como cobrado.'
+            : 'Se marcará el pedido como entregado.';
         const confirmResult = await Swal.fire({
             icon: 'question',
-            title: 'Confirmar accion',
+            title: 'Confirmar acción',
             text: confirmText,
             showCancelButton: true,
-            confirmButtonText: 'Si, continuar',
+            confirmButtonText: 'Sí, continuar',
             cancelButtonText: 'Cancelar'
         });
         if (!confirmResult.isConfirmed) {
@@ -132,7 +135,7 @@
                 text: result.message,
                 confirmButtonText: 'Aceptar'
             });
-            await cargarContenido('pedidos/admin.php');
+            await cargarContenido('pedidos/index.php');
         } catch (error) {
             await Swal.fire({
                 icon: 'error',

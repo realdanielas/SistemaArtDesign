@@ -75,7 +75,7 @@ try {
     $total = (int) ($stmtCount->get_result()->fetch_assoc()['total'] ?? 0);
     $stmtCount->close();
 
-    $sql = 'SELECT p.id, p.fecha, p.total, p.canal, p.estado_pago, p.estado_entrega, u.nombre AS vendedor
+    $sql = 'SELECT p.id, p.fecha, p.total, p.canal, p.tipo_comprobante, p.estado_pago, p.estado_entrega, u.nombre AS vendedor
             FROM pedidos p
             INNER JOIN usuarios u ON u.id = p.id_vendedor' . $whereSql . '
             ORDER BY p.id DESC
@@ -96,6 +96,7 @@ try {
             'fecha' => (string) $row['fecha'],
             'total' => (float) $row['total'],
             'canal' => (string) $row['canal'],
+            'tipo_comprobante' => (string) ($row['tipo_comprobante'] ?? 'ticket'),
             'estado_pago' => (string) $row['estado_pago'],
             'estado_entrega' => (string) $row['estado_entrega'],
             'vendedor' => (string) $row['vendedor'],

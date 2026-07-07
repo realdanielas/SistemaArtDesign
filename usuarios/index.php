@@ -20,11 +20,25 @@ if (!isAdmin()) {
             </button>
         </div>
 
+        <div class="row g-2 mb-3">
+            <div class="col-md-6">
+                <label for="usuarios-buscar" class="form-label small mb-1">Buscar</label>
+                <input type="search" class="form-control form-control-sm" id="usuarios-buscar" placeholder="Filtrar por palabra clave...">
+            </div>
+            <div class="col-md-4">
+                <label for="usuarios-orden" class="form-label small mb-1">Ordenar por nombre</label>
+                <select class="form-select form-select-sm" id="usuarios-orden">
+                    <option value="asc">A - Z</option>
+                    <option value="desc">Z - A</option>
+                </select>
+            </div>
+        </div>
+
         <div class="table-responsive">
             <table class="table table-hover align-middle mb-0">
                 <thead class="table-light">
                     <tr>
-                        <th>ID</th>
+                        <th class="d-none">ID</th>
                         <th>Nombre</th>
                         <th>Correo</th>
                         <th>Tipo</th>

@@ -58,7 +58,7 @@
 
         return productos.map((producto) => `
             <tr>
-                <td>${escaparHtml(producto.id)}</td>
+                <td class="d-none">${escaparHtml(producto.id)}</td>
                 <td>${escaparHtml(producto.nombre)}</td>
                 <td>${escaparHtml(producto.categoria_nombre)}</td>
                 <td>$${escaparHtml(formatearPrecio(producto.precio))}</td>
@@ -110,6 +110,46 @@
         return form.checkValidity();
     }
 
+    function esFilaDatosProducto(fila) {
+        return fila instanceof HTMLTableRowElement && !fila.querySelector('td[colspan]');
+    }
+
+    function parsearPrecioCelda(fila) {
+        const texto = fila.cells[3]?.textContent || '0';
+        return Number.parseFloat(texto.replace(/[^0-9.-]+/g, '')) || 0;
+    }
+
+    function aplicarOrdenPrecioProductos() {
+        const tbody = document.getElementById('productos-tbody');
+        const selectPrecio = document.getElementById('productos-orden-precio');
+        if (!tbody || !selectPrecio || selectPrecio.value === '') {
+            return;
+        }
+
+        const descendente = selectPrecio.value === 'desc';
+        const filas = Array.from(tbody.querySelectorAll('tr')).filter(esFilaDatosProducto);
+        filas.sort((filaA, filaB) => {
+            const diff = parsearPrecioCelda(filaA) - parsearPrecioCelda(filaB);
+            return descendente ? -diff : diff;
+        });
+        filas.forEach((fila) => tbody.appendChild(fila));
+    }
+
+    function inicializarOrdenPrecioProductos() {
+        const selectPrecio = document.getElementById('productos-orden-precio');
+        if (!selectPrecio) {
+            return;
+        }
+
+        selectPrecio.onchange = () => {
+            if (selectPrecio.value === '') {
+                cargarProductos();
+                return;
+            }
+            aplicarOrdenPrecioProductos();
+        };
+    }
+
     async function cargarProductos() {
         const tbody = document.getElementById('productos-tbody');
         if (!tbody) {
@@ -132,6 +172,16 @@
 
             tbody.innerHTML = construirFilas(result.data);
             inicializarAccionesTabla();
+            if (typeof window.initListadoTabla === 'function') {
+                window.initListadoTabla({
+                    tbodyId: 'productos-tbody',
+                    buscarInputId: 'productos-buscar',
+                    ordenSelectId: 'productos-orden',
+                    columnaNombreIndice: 1
+                });
+            }
+            inicializarOrdenPrecioProductos();
+            aplicarOrdenPrecioProductos();
         } catch (error) {
             tbody.innerHTML = '<tr><td colspan="6" class="text-center text-danger py-4">Error al cargar productos.</td></tr>';
         }

@@ -9,7 +9,7 @@ if (!isLoggedIn()) {
 <div class="card border-0 shadow-sm">
     <div class="card-body">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
-            <h2 class="h5 mb-0">Gestion de Productos</h2>
+            <h2 class="h5 mb-0">Gestión de Productos</h2>
             <?php if (isAdmin()): ?>
             <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#productoCrearModal">
                 <i class="bi bi-plus-circle me-1"></i>Nuevo Producto
@@ -17,11 +17,33 @@ if (!isLoggedIn()) {
             <?php endif; ?>
         </div>
 
+        <div class="row g-2 mb-3">
+            <div class="col-md-4">
+                <label for="productos-buscar" class="form-label small mb-1">Buscar</label>
+                <input type="search" class="form-control form-control-sm" id="productos-buscar" placeholder="Filtrar por palabra clave...">
+            </div>
+            <div class="col-md-4">
+                <label for="productos-orden" class="form-label small mb-1">Ordenar por nombre</label>
+                <select class="form-select form-select-sm" id="productos-orden">
+                    <option value="asc">A - Z</option>
+                    <option value="desc">Z - A</option>
+                </select>
+            </div>
+            <div class="col-md-4">
+                <label for="productos-orden-precio" class="form-label small mb-1">Orden por precio</label>
+                <select class="form-select form-select-sm" id="productos-orden-precio">
+                    <option value="">Sin ordenar</option>
+                    <option value="desc">Mayor precio</option>
+                    <option value="asc">Menor precio</option>
+                </select>
+            </div>
+        </div>
+
         <div class="table-responsive">
             <table class="table table-hover align-middle mb-0">
                 <thead class="table-light">
                     <tr>
-                        <th>ID</th>
+                        <th class="d-none">ID</th>
                         <th>Nombre</th>
                         <th>Categoria</th>
                         <th>Precio</th>

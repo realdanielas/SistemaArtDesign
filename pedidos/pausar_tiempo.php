@@ -15,13 +15,10 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 
-$roleId = getRoleId();
 $idVendedorSesion = getUserId();
 
 $id = (int) ($_POST['id'] ?? 0);
 $segundosAcumulados = (int) ($_POST['segundos_acumulados'] ?? 0);
-$montoCobrado = (float) ($_POST['monto_cobrado'] ?? 0);
-$minutosExcedidos = (int) ($_POST['minutos_excedidos'] ?? 0);
 
 if ($id <= 0 || $segundosAcumulados < 0 || $idVendedorSesion <= 0) {
     http_response_code(422);
@@ -46,20 +43,14 @@ try {
         exit;
     }
 
-    $cobrarTiempo = (int) ($ordenRow['cobrar_tiempo'] ?? 1) === 1;
-
-    if (isAdmin()) {
-        if ($montoCobrado < 0 || $minutosExcedidos < 0) {
-            http_response_code(422);
-            echo json_encode(['success' => false, 'message' => 'Datos invalidos para pausar cronometro.']);
-            exit;
-        }
-        if (!$cobrarTiempo) {
-            $montoCobrado = 0.0;
-        }
-    } else {
-        [$minutosExcedidos, $montoCobrado] = calcularMontosTiempo($segundosAcumulados, $cobrarTiempo);
+    if ((string) $ordenRow['estado'] !== 'activa') {
+        http_response_code(422);
+        echo json_encode(['success' => false, 'message' => 'Solo se puede pausar una orden activa.']);
+        exit;
     }
+
+    $cobrarTiempo = (int) ($ordenRow['cobrar_tiempo'] ?? 1) === 1;
+    [$minutosExcedidos, $montoCobrado] = calcularMontosTiempo($segundosAcumulados, $cobrarTiempo);
 
     $sql = 'UPDATE ordenes_en_tiempo_real
             SET estado = "pausada", fin = NOW(), segundos_acumulados = ?, minutos_excedidos = ?, monto_cobrado = ?

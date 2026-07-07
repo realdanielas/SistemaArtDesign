@@ -149,7 +149,7 @@ try {
         <?php endif; ?>
         <div class="row g-3 mb-3">
             <div class="col-md-6">
-                <div class="card border-0 bg-light h-100">
+                <div class="card border-0 bg-light monitoreo-kpi-card h-100">
                     <div class="card-body">
                         <h3 class="h6 text-muted mb-2">Total Productos Hoy</h3>
                         <p class="h4 mb-0" id="total-productos-hoy">$<?= number_format($totalProductosHoy, 2, '.', ','); ?></p>
@@ -157,7 +157,7 @@ try {
                 </div>
             </div>
             <div class="col-md-6">
-                <div class="card border-0 bg-light h-100">
+                <div class="card border-0 bg-light monitoreo-kpi-card h-100">
                     <div class="card-body">
                         <h3 class="h6 text-muted mb-2">Total Tiempo Hoy</h3>
                         <p class="h4 mb-0" id="total-tiempo-hoy">$<?= number_format($totalTiempoHoy, 2, '.', ','); ?></p>
@@ -167,7 +167,7 @@ try {
         </div>
         <div class="row g-3 mb-3">
             <div class="col-md-6">
-                <div class="card border-0 bg-light h-100">
+                <div class="card border-0 bg-light monitoreo-kpi-card h-100">
                     <div class="card-body py-3">
                         <h3 class="h6 text-muted mb-1">Total Dinero por Cobrar</h3>
                         <p class="h5 mb-0">$<?= number_format($totalPorCobrar, 2, '.', ','); ?></p>
@@ -175,7 +175,7 @@ try {
                 </div>
             </div>
             <div class="col-md-6">
-                <div class="card border-0 bg-light h-100">
+                <div class="card border-0 bg-light monitoreo-kpi-card h-100">
                     <div class="card-body py-3">
                         <h3 class="h6 text-muted mb-1">Pedidos Listos para Entrega</h3>
                         <p class="h5 mb-0"><?= e((string) $pedidosListosEntrega); ?></p>
@@ -232,10 +232,11 @@ try {
             <table class="table table-hover align-middle mb-0">
                 <thead class="table-light">
                     <tr>
-                        <th>ID</th>
+                        <th class="d-none">ID</th>
                         <th>Fecha</th>
                         <th>Vendedor</th>
                         <th>Canal</th>
+                        <th>Tipo de Comprobante</th>
                         <th>Estado Pago</th>
                         <th>Estado Entrega</th>
                         <th>Total</th>
@@ -244,7 +245,7 @@ try {
                 </thead>
                 <tbody id="pedidos-tbody">
                     <tr>
-                        <td colspan="8" class="text-center text-muted py-4">Cargando pedidos...</td>
+                        <td colspan="9" class="text-center text-muted py-4">Cargando pedidos...</td>
                     </tr>
                 </tbody>
             </table>

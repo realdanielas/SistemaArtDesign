@@ -17,7 +17,7 @@
 
         return categorias.map((categoria) => `
             <tr>
-                <td>${escaparHtml(categoria.id)}</td>
+                <td class="d-none">${escaparHtml(categoria.id)}</td>
                 <td>${escaparHtml(categoria.nombre)}</td>
                 <td>${puedeMutar ? `
                     <div class="d-flex gap-2">
@@ -55,6 +55,14 @@
 
             tbody.innerHTML = construirFilas(result.data);
             inicializarAccionesTabla();
+            if (typeof window.initListadoTabla === 'function') {
+                window.initListadoTabla({
+                    tbodyId: 'categorias-tbody',
+                    buscarInputId: 'categorias-buscar',
+                    ordenSelectId: 'categorias-orden',
+                    columnaNombreIndice: 1
+                });
+            }
         } catch (error) {
             tbody.innerHTML = '<tr><td colspan="3" class="text-center text-danger py-4">Error al cargar categorias.</td></tr>';
         }

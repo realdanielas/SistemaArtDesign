@@ -42,18 +42,38 @@ CREATE TABLE productos (
     ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 
+CREATE TABLE clientes (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  nombre_comercial VARCHAR(150) NOT NULL DEFAULT '',
+  razon_social VARCHAR(150) NOT NULL DEFAULT '',
+  dui VARCHAR(20) NOT NULL DEFAULT '',
+  nit VARCHAR(20) NOT NULL DEFAULT '',
+  nrc VARCHAR(20) NOT NULL DEFAULT '',
+  giro VARCHAR(150) NOT NULL DEFAULT '',
+  correo VARCHAR(150) NULL DEFAULT NULL,
+  tipo_cliente VARCHAR(30) NOT NULL DEFAULT 'consumidor_final',
+  INDEX idx_clientes_nombre_comercial (nombre_comercial),
+  INDEX idx_clientes_razon_social (razon_social)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE pedidos (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   fecha DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   id_vendedor INT UNSIGNED NOT NULL,
+  id_cliente INT UNSIGNED NULL DEFAULT NULL,
   total DECIMAL(10,2) NOT NULL DEFAULT 0,
   canal ENUM('presencial', 'en_linea') NOT NULL DEFAULT 'presencial',
+  tipo_comprobante ENUM('ticket', 'fcf', 'ccf') NOT NULL DEFAULT 'ticket',
   estado_pago ENUM('pendiente', 'cobrado') NOT NULL DEFAULT 'pendiente',
   estado_entrega ENUM('no_entregado', 'entregado') NOT NULL DEFAULT 'no_entregado',
   CONSTRAINT fk_pedidos_vendedor
     FOREIGN KEY (id_vendedor) REFERENCES usuarios(id)
     ON UPDATE CASCADE
-    ON DELETE RESTRICT
+    ON DELETE RESTRICT,
+  CONSTRAINT fk_pedidos_cliente
+    FOREIGN KEY (id_cliente) REFERENCES clientes(id)
+    ON UPDATE CASCADE
+    ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
 CREATE TABLE detalle_pedido (
